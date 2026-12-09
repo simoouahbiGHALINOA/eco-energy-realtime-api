@@ -1,63 +1,107 @@
-import { createServer, IncomingMessage, ServerResponse } from "node:http";
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import path from "node:path";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { normalizeTimestamp, parseTelemetry, TelemetryStore } from "./domain.js";
 
 const port = Number(process.env.PORT ?? 4173);
-const dataDirectory = path.resolve(process.env.ECO_DATA_DIR ?? ".data");
-const dataFile = path.join(dataDirectory, "energy-realtime-api.json");
-type RecordItem = { id: string; status: string; createdAt: string; [key: string]: unknown };
+const maximumBodyBytes = 32_768;
+const store = new TelemetryStore();
 
-async function load(): Promise<RecordItem[]> {
-  await mkdir(dataDirectory, { recursive: true });
-  try {
-    return JSON.parse(await readFile(dataFile, "utf8")) as RecordItem[];
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
-    throw error;
+class PayloadTooLargeError extends Error {}
+
+async function readJson(request: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  for await (const chunk of request) {
+    const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    bytes += buffer.length;
+    if (bytes > maximumBodyBytes) throw new PayloadTooLargeError("request body exceeds 32 KiB");
+    chunks.push(buffer);
   }
-}
-
-async function save(records: RecordItem[]): Promise<void> {
-  await mkdir(dataDirectory, { recursive: true });
-  const temporary = dataFile + ".tmp";
-  await writeFile(temporary, JSON.stringify(records, null, 2), "utf8");
-  await mkdir(dataDirectory, { recursive: true });
-  const { rename } = await import("node:fs/promises");
-  await rename(temporary, dataFile);
+  return JSON.parse(Buffer.concat(chunks).toString("utf8")) as unknown;
 }
 
 function send(response: ServerResponse, status: number, body: unknown): void {
-  response.writeHead(status, { "content-type": "application/json" });
+  response.writeHead(status, { "content-type": "application/json; charset=utf-8" });
   response.end(JSON.stringify(body));
 }
 
-async function body(request: IncomingMessage): Promise<RecordItem> {
-  let text = "";
-  for await (const chunk of request) text += chunk;
-  const value = JSON.parse(text) as Partial<RecordItem>;
-  if (typeof value.id !== "string" || !value.id.trim()) throw new Error("id is required");
-  if (typeof value.status !== "string" || !value.status.trim()) throw new Error("status is required");
-  return { id: value.id.trim(), status: value.status.trim(), createdAt: new Date().toISOString(), ...value };
+function validTimestamp(value: string): boolean {
+  return normalizeTimestamp(value) !== null;
 }
 
 const server = createServer(async (request, response) => {
-  try {
-    if (request.method === "GET" && request.url === "/health") return send(response, 200, { status: "ok", service: "eco-energy-realtime-api" });
-    if (request.url === "/assets") {
-      const records = await load();
-      if (request.method === "GET") return send(response, 200, { records });
-      if (request.method === "POST") {
-        const record = await body(request);
-        if (records.some((item) => item.id === record.id)) return send(response, 409, { error: "id already exists" });
-        records.push(record);
-        await save(records);
-        return send(response, 201, record);
-      }
-    }
-    send(response, 404, { error: "not found" });
-  } catch (error) {
-    send(response, 400, { error: error instanceof Error ? error.message : "invalid request" });
+  const url = new URL(request.url ?? "/", "http://127.0.0.1");
+
+  if (request.method === "GET" && url.pathname === "/health") {
+    send(response, 200, { status: "ok", service: "eco-energy-realtime-api" });
+    return;
   }
+
+  if (request.method === "POST" && url.pathname === "/v1/telemetry") {
+    try {
+      const parsed = parseTelemetry(await readJson(request));
+      if (!parsed.ok) {
+        send(response, 422, { errors: parsed.errors });
+        return;
+      }
+
+      const result = store.ingest(parsed.reading);
+      if (result === "sequence_conflict" || result === "out_of_order") {
+        send(response, 409, { error: result, message: "Sequence must increase for each meter" });
+        return;
+      }
+      if (result === "meter_capacity") {
+        send(response, 503, { error: "meter capacity reached" });
+        return;
+      }
+      send(response, 201, parsed.reading);
+    } catch (error) {
+      const status = error instanceof PayloadTooLargeError ? 413 : 400;
+      send(response, status, { error: error instanceof Error ? error.message : "invalid request" });
+    }
+    return;
+  }
+
+  if (request.method === "GET" && url.pathname === "/v1/telemetry") {
+    const meterId = url.searchParams.get("meterId") ?? undefined;
+    const since = url.searchParams.get("since") ?? undefined;
+    const limitText = url.searchParams.get("limit");
+    const limit = limitText === null ? 50 : Number(limitText);
+    if (meterId !== undefined && (!meterId.trim() || meterId.length > 64)) {
+      send(response, 400, { error: "meterId must contain 1 to 64 characters" });
+      return;
+    }
+    if (since !== undefined && !validTimestamp(since)) {
+      send(response, 400, { error: "since must be an ISO 8601 timestamp with a timezone" });
+      return;
+    }
+    if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+      send(response, 400, { error: "limit must be an integer between 1 and 100" });
+      return;
+    }
+    const readings = store.list({ meterId, since, limit });
+    send(response, 200, { count: readings.length, readings });
+    return;
+  }
+
+  const latestMatch = request.method === "GET" && url.pathname.match(/^\/v1\/meters\/([^/]+)\/latest$/);
+  if (latestMatch) {
+    try {
+      const meterId = decodeURIComponent(latestMatch[1]).trim().toUpperCase();
+      const reading = store.latest(meterId);
+      if (!reading) {
+        send(response, 404, { error: "meter has no telemetry" });
+        return;
+      }
+      send(response, 200, reading);
+    } catch {
+      send(response, 400, { error: "invalid meter identifier" });
+    }
+    return;
+  }
+
+  send(response, 404, { error: "not found" });
 });
 
-server.listen(port, "127.0.0.1", () => console.log("eco-energy-realtime-api listening on http://127.0.0.1:" + port));
+server.listen(port, "127.0.0.1", () => {
+  console.log(`eco-energy-realtime-api listening on http://127.0.0.1:${port}`);
+});

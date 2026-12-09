@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Typed API for near-real-time energy meter telemetry.">
+  <title>ECO Energy Realtime API</title>
+  <style>
+    :root { color-scheme: light; font-family: Inter, ui-sans-serif, system-ui, sans-serif; background: #f3f6fb; color: #172a46; }
+    body { margin: 0; }
+    main { max-width: 900px; margin: 0 auto; padding: 4rem 1.5rem; }
+    .eyebrow { color: #325db2; font-size: .8rem; font-weight: 750; letter-spacing: .12em; text-transform: uppercase; }
+    h1 { max-width: 760px; margin: .6rem 0 1rem; font-size: clamp(2.4rem, 7vw, 4.5rem); line-height: 1.02; letter-spacing: -.05em; }
+    .intro { max-width: 680px; color: #516681; font-size: 1.15rem; line-height: 1.65; }
+    section { margin-top: 2rem; padding: 1.5rem; border: 1px solid #d6e0ee; border-radius: 16px; background: #fff; }
+    h2 { margin-top: 0; }
+    code, pre { font-family: ui-monospace, SFMono-Regular, Consolas, monospace; }
+    pre { overflow-x: auto; padding: 1rem; border-radius: 10px; background: #101f36; color: #deebff; font-size: .9rem; }
+    ul { padding-left: 1.2rem; color: #516681; line-height: 1.8; }
+    a { color: #325db2; }
+    footer { margin-top: 2.5rem; color: #63758c; font-size: .9rem; }
+  </style>
+</head>
+<body>
+  <main>
+    <p class="eyebrow">ECO-SYS · Live energy telemetry</p>
+    <h1>A typed service surface for grid-edge readings.</h1>
+    <p class="intro">Ingest signed active power, voltage, and frequency observations; query a meter’s latest reading or a bounded recent feed. Per-meter sequence numbers prevent stale updates from replacing newer telemetry.</p>
+    <section>
+      <h2>Submit a measurement</h2>
+      <p>Send a JSON observation to <code>POST /v1/telemetry</code>.</p>
+      <pre>{
+  "meterId": "feeder-a-17",
+  "sequence": 4821,
+  "observedAt": "2026-06-15T10:04:05Z",
+  "activePowerKw": -2.4,
+  "voltageV": 230.1,
+  "frequencyHz": 50.02
+}</pre>
+      <p>Negative power represents export; positive power represents import. Accepted IDs are normalized to uppercase. A repeated or out-of-order sequence receives <code>409</code>.</p>
+    </section>
+    <section>
+      <h2>Read the stream</h2>
+      <ul>
+        <li><code>GET /v1/meters/FEEDER-A-17/latest</code> returns the latest accepted sample.</li>
+        <li><code>GET /v1/telemetry?meterId=FEEDER-A-17&amp;since=2026-06-15T10:00:00Z&amp;limit=50</code> returns matching observations newest first.</li>
+        <li><code>GET /health</code> reports service health.</li>
+      </ul>
+      <p>The demo uses synthetic readings and a bounded in-memory store (100 readings per meter, 2,000 meters). It is not a live-grid feed or durable time-series database.</p>
+    </section>
+    <footer><a href="https://github.com/simoouahbiGHALINOA/eco-energy-realtime-api">Source and setup</a> · Node.js 22 · TypeScript strict mode</footer>
+  </main>
+</body>
+</html>
