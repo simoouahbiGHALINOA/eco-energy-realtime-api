@@ -75,13 +75,13 @@ for related projects and shared tooling.
 </div>
 
 <!-- ECO-SYS PROFILE START -->
-## 🌿 Project and live website
+## ⚡️ 🔌 📡 🧰 🥦 🐢 Energy Realtime Api
 
-**Energy Realtime Api** - Typed, bounded real-time meter telemetry API with per-meter sequence validation.
+**About:** Typed, bounded real-time meter telemetry API with per-meter sequence validation.
 
 🔗 **Website:** [https://simoouahbighalinoa.github.io/eco-energy-realtime-api/](https://simoouahbighalinoa.github.io/eco-energy-realtime-api/)
 
-🌍 This repository is part of ECO-SYS. Developers, researchers, educators, and community members are invited to explore the project, share feedback, improve documentation, and propose practical changes through issues and pull requests.
+💻 **Contribute:** Developers, researchers, educators, and community members are invited to explore, share feedback, improve documentation, and propose practical changes through issues and pull requests.
 
 ✨ **Guiding values:** Open collaboration | clear documentation | reliable, useful software.
 <!-- ECO-SYS PROFILE END -->
